@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## `[1.5.0.1]` - 2026-12-22
+
+### 🔧 Fixed
+
+- **Bundled OJS plugins**: Plugin directories whose files are already listed in the official **core** baseline are no longer queued for a separate gallery plugin hash download, which avoids spurious 404 errors and false **Added** reports for built-in plugins (for example reports, themes, TinyMCE).
+- **Missing plugin baseline**: When no per-plugin JSON exists on the hash repository, changed files under that plugin are compared against the **core** baseline instead of being reported entirely as new files.
+
+### ✨ Changed
+
+- **Application-aware baselines**: Hash repository URLs and on-disk cache IDs now follow the running application (`ojs`, `omp`, or `ops`), including correct core JSON names (`core/ojs-<version>.json`, and the equivalents for OMP/OPS), instead of a fixed `ojs/` path.
+- **Cache housekeeping**: Orphaned baseline cache cleanup uses the same application-prefixed core cache key as downloads, so stale entries are removed reliably after upgrades.
+
+---
+
 ## `[1.5.0.0]` - 2026-08-06
 
 ### 🚀 Key features
