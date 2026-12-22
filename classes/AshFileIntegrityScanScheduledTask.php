@@ -36,11 +36,10 @@ use Exception;
  */
 class AshFileIntegrityScanScheduledTask extends ScheduledTask
 {
-    // Base URL of the hash repository on GitHub
+    /** GitHub org/repo for hash baselines (path segment is resolved per application). */
+    private const GITHUB_HASH_REPO_ROOT = 'https://raw.githubusercontent.com/ashvisualtheme/hash-repo/main/';
 
-    const GITHUB_HASH_REPO_URL = 'https://raw.githubusercontent.com/ashvisualtheme/hash-repo/main/ojs/';
-
-    /**
+     /**
      * Get the name of this task.
      */
     public function getName(): string
@@ -61,7 +60,8 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
         $activeCacheFiles = [];
         $encryption_key = Config::getVar('security', 'salt');
         $versionString = Application::get()->getCurrentVersion()->getVersionString();
-        $cacheId = 'core-' . $versionString;
+        $corePrefix = $this->_getHashRepoApplicationFolder();
+        $cacheId = 'core-' . $corePrefix . '-' . $versionString;
         $activeCacheFiles[] = 'integrity_hashes_' . hash_hmac('sha256', $cacheId, $encryption_key) . '.json';
 
         $pluginCategories = PluginRegistry::getCategories();
@@ -188,6 +188,18 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
         }
         
 
+        // Plugin directories already covered by the core baseline (bundled with OJS/OMP/OPS).
+        $bundledPluginDirs = [];
+        foreach (array_keys($coreHashes) as $corePath) {
+            if (strpos($corePath, 'plugins/') !== 0) {
+                continue;
+            }
+            $parts = explode('/', $corePath);
+            if (count($parts) >= 3) {
+                $bundledPluginDirs['plugins/' . $parts[1] . '/' . $parts[2]] = true;
+            }
+        }
+
         // --- STEP 2: Separate Results & Identify Plugins for Re-validation ---
         $finalModified = [];
         $finalAdded = [];
@@ -200,11 +212,13 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
                 $parts = explode('/', $filePath);
                 if (count($parts) >= 3) {
                     $pluginDir = 'plugins/' . $parts[1] . '/' . $parts[2];
-                    if (!isset($pluginsToRecheck[$pluginDir])) {
-                        $pluginsToRecheck[$pluginDir] = [];
+                    if (!isset($bundledPluginDirs[$pluginDir])) {
+                        if (!isset($pluginsToRecheck[$pluginDir])) {
+                            $pluginsToRecheck[$pluginDir] = [];
+                        }
+                        $pluginsToRecheck[$pluginDir][] = $filePath;
+                        $isPluginFile = true;
                     }
-                    $pluginsToRecheck[$pluginDir][] = $filePath;
-                    $isPluginFile = true;
                 }
             }
             if (!$isPluginFile) {
@@ -276,7 +290,14 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
             }
 
             if ($pluginHashes === null) {
-                $finalAdded = array_merge($finalAdded, $files);
+                error_log("[AshFileIntegrity] WARNING: No plugin baseline for $pluginDir; comparing against core baseline only.");
+                foreach ($files as $filePath) {
+                    if (isset($coreHashes[$filePath])) {
+                        $finalModified[] = $filePath;
+                    } else {
+                        $finalAdded[] = $filePath;
+                    }
+                }
                 continue;
             }
 
@@ -319,6 +340,26 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
     }
 
     /**
+     * Folder name under hash-repo/main/ (ojs2 installs use "ojs").
+     */
+    private function _getHashRepoApplicationFolder(): string
+    {
+        $map = [
+            'ojs2' => 'ojs',
+            'omp' => 'omp',
+            'ops' => 'ops',
+        ];
+        $appName = Application::get()->getName();
+
+        return $map[$appName] ?? 'ojs';
+    }
+
+    private function _getHashRepoBaseUrl(): string
+    {
+        return self::GITHUB_HASH_REPO_ROOT . $this->_getHashRepoApplicationFolder() . '/';
+    }
+
+    /**
      * Fetches the hash baseline from GitHub or local cache.
      *
      * @param string $type Baseline type ('core' or 'plugin').
@@ -333,17 +374,20 @@ class AshFileIntegrityScanScheduledTask extends ScheduledTask
         $url = null;
         $cacheId = null;
 
+        $hashRepoBaseUrl = $this->_getHashRepoBaseUrl();
+        $corePrefix = $this->_getHashRepoApplicationFolder();
+
         if ($type === 'core') {
             $versionString = Application::get()->getCurrentVersion()->getVersionString();
-            $cacheId = 'core-' . $versionString;
-            $url = self::GITHUB_HASH_REPO_URL . 'core/ojs-' . $versionString . '.json';
+            $cacheId = 'core-' . $corePrefix . '-' . $versionString;
+            $url = $hashRepoBaseUrl . 'core/' . $corePrefix . '-' . $versionString . '.json';
         } elseif ($type === 'plugin') {
             $versionString = $pluginData['version'];
             $pluginName = $pluginData['pluginName'];
             $category = $pluginData['category'];
             $pluginDirName = $pluginData['pluginDirName'];
             $cacheId = "plugin-{$category}-{$pluginName}-{$versionString}";
-            $url = self::GITHUB_HASH_REPO_URL . "plugins/{$category}/{$pluginDirName}-{$versionString}.json";
+            $url = $hashRepoBaseUrl . "plugins/{$category}/{$pluginDirName}-{$versionString}.json";
         } else {
             return null;
         }
